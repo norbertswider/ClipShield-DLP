@@ -166,6 +166,9 @@ Panel Klienta demo-club-account
 proszę o usunięcie usługi w panelu klienta Acme Demo Sp. z o.o. Sp. K. dla następujących domen
 Imię i Nazwisko: Marek Testowy
 Do: Anna Przykładowa | Studio Alfa <anna@studio-alfa.pl>
+Do: Jan Przykładowy - studio-alfa.pl <kontakt@studio-alfa.pl>
+Katarzyna Przykładowa
+zgłoszenie przypisane do Marek Testowy
 Alicja Testowa
 dodał notatkę
 Ticket XYZ-12345-678-dodatkowy
@@ -192,6 +195,8 @@ Assert-Contains    'Agency with person in footer masked' $r8.Text '[COMPANY] [PE
 Assert-NotContains 'Agency brand Alfa removed' $r8.Text 'Agencja Reklamowa Alfa'
 Assert-NotContains 'Form name Marek removed' $r8.Text 'Marek'
 Assert-NotContains 'Recipient name Anna removed' $r8.Text 'Anna'
+Assert-NotContains 'Recipient name with hyphen Jan removed' $r8.Text 'Przykładowy'
+Assert-NotContains 'Assignee actor Katarzyna removed' $r8.Text 'Katarzyna'
 Assert-NotContains 'Note author Alicja removed' $r8.Text 'Alicja'
 Assert-NotContains 'Slash greeting signature Tomasz removed' $r8.Text 'Tomasz'
 Assert-Contains    'Ticket ID before hyphen masked' $r8.Text '[TICKET_ID]-dodatkowy'

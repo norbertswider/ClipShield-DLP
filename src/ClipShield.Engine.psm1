@@ -339,29 +339,29 @@ function Invoke-PersonRedaction {
         '(?im)^[ \t]*(?:Od|From|Nadawca|Klient|Owner|Autor|Author|Właściciel(?:\s+zgłoszenia)?|Imi[ęe](?:\s+i\s+nazwisko)?|Full\s*Name|Contact\s*Person)\s*(?::[ \t]*|[ \t]*\t[ \t]*\r?\n[ \t]*)([^\r\n<]+?)(?:\s*<[^>]+>)?[ \t]*$'
     )
     foreach ($m in $headerSenderRegex.Matches($Text)) {
-        $raw = ($m.Groups[1].Value -split '\|')[0].Trim(' ', '"', "'", '-', '•', "`t")
+        $raw = ($m.Groups[1].Value -split '\s*\|\s*|\s+[-–]\s+')[0].Trim(' ', '"', "'", '-', '•', "`t")
         if ($raw.Length -ge 3 -and $raw -notmatch '@' -and $raw -notmatch '^https?://' -and $raw -notmatch '=\?') {
             [void]$fullPhrases.Add($raw)
         }
     }
 
-    # Odbiorcy w nagłówkach Do:/To:/DW:/CC: (np. "Do: Jan Kowalski | Firma <...>" lub "To: "Adam" ...")
+    # Odbiorcy w nagłówkach Do:/To:/DW:/CC: (np. "Do: Jan Kowalski | Firma <...>" lub "Do: Jan Kowalski - Firma <...>")
     $recipientHeaderRegex = [regex]::new(
         '(?im)^[ \t]*(?:Do|To|DW|CC)\s*:\s*([^\r\n<]+?)\s*<[^>]+>'
     )
     foreach ($m in $recipientHeaderRegex.Matches($Text)) {
-        $beforePipe = ($m.Groups[1].Value -split '\|')[0].Trim(' ', '"', "'", "`t")
-        if ($beforePipe -match '^([\p{Lu}][\p{L}-]{1,30}(?:\s+[\p{Lu}][\p{L}-]{1,30}){1,2})$') {
+        $beforeSep = ($m.Groups[1].Value -split '\s*\|\s*|\s+[-–]\s+')[0].Trim(' ', '"', "'", "`t")
+        if ($beforeSep -match '^([\p{Lu}][\p{L}-]{1,30}(?:\s+[\p{Lu}][\p{L}-]{1,30}){1,2})$') {
             [void]$fullPhrases.Add($Matches[1])
         }
-        elseif ($beforePipe -match '"([\p{Lu}][\p{L}-]{2,30}(?:\s+[\p{Lu}][\p{L}-]{1,30})?)"') {
+        elseif ($beforeSep -match '"([\p{Lu}][\p{L}-]{2,30}(?:\s+[\p{Lu}][\p{L}-]{1,30})?)"') {
             [void]$fullPhrases.Add($Matches[1])
         }
     }
 
-    # Autorzy przed "napisał(a)", "wrote", "dodał(a) notatkę", "added a note" (także w nowej linii!)
+    # Autorzy przed "napisał(a)", "wrote", "dodał(a) notatkę", "zgłoszenie przypisane do", "otwórz ponownie" (także w nowej linii!)
     $wroteRegex = [regex]::new(
-        '(?im)^[ \t]*([\p{Lu}][\p{L}-]{1,30}(?:\s+[\p{Lu}][\p{L}-]{1,30}){1,3})(?:[ \t]*\r?\n[ \t]*|[ \t]+)(?:napisał\(a\)?|napisał|napisała|wrote|dodał(?:a)?\s+notatkę|added\s+(?:a\s+)?note)\b:?'
+        '(?im)^[ \t]*([\p{Lu}][\p{L}-]{1,30}(?:\s+[\p{Lu}][\p{L}-]{1,30}){1,3})(?:[ \t]*\r?\n[ \t]*|[ \t]+)(?:napisał\(a\)?|napisał|napisała|wrote|dodał(?:a)?\s+notatkę|added\s+(?:a\s+)?note|zgłoszenie\s+przypisane\s+do|przypisał(?:a)?|otwórz\s+ponownie|rozwiązał(?:a)?|assigned|reopened|closed)\b:?'
     )
     foreach ($m in $wroteRegex.Matches($Text)) {
         [void]$fullPhrases.Add($m.Groups[1].Value.Trim())
@@ -418,7 +418,7 @@ function Invoke-PersonRedaction {
     $companyHintRegex = [regex]::new(
         '(?i)\b(?:sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*a\.?|sp\.?\s*[kj]\.?|s\.?\s*c\.?|spółka|p\.?\s*p\.?\s*h\.?\s*u\.?|f\.?\s*h\.?\s*u\.?|p\.?\s*h\.?\s*u\.?|gmbh|ltd\.?|llc|inc\.?|corp\.?|firma|przedsiębiorstwo|kancelaria|agencja|biuro|studio|zakład|centrum|sklep|serwis|hurtownia|grupa)\b'
     )
-    $contactContextRegex = [regex]::new('(?i)(?:^tel\.?\b|^e-?mail\b|@|\+\d{2}|\[(?:PHONE|COMPANY|ADDRESS)\]|ticket\s+filters|przypisany\s+do|klient\s+zgłasza|\d{2}-\d{3}\s+[\p{Lu}])')
+    $contactContextRegex = [regex]::new('(?i)(?:^tel\.?\b|^e-?mail\b|@|\+\d{2}|\[(?:PHONE|COMPANY|ADDRESS)\]|ticket\s+filters|przypisany\s+do|zgłoszenie\s+przypisane|otwórz\s+ponownie|klient\s+zgłasza|\d{2}-\d{3}\s+[\p{Lu}])')
 
     for ($idx = 0; $idx -lt $lines.Length; $idx++) {
         $trimLine = $lines[$idx].Trim()
