@@ -103,7 +103,10 @@ function New-ClipShieldConfig {
             'ticket', 'filters', 'więcej', 'rozwiąż', 'przenieś', 'spam', 'nowe', 'zaległe', 'wszyscy',
             'utwórz', 'załączniki', 'początek', 'adresu', 'chrome', 'gościa', 'panel', 'dane',
             'przelewu', 'proforma', 'faktura', 'certyfikat', 'dodaj', 'tag', 'polska', 'warsaw',
-            'bezpieczna', 'usługa', 'cena', 'brutto', 'netto', 'razem', 'kwota', 'wartość'
+            'bezpieczna', 'usługa', 'cena', 'brutto', 'netto', 'razem', 'kwota', 'wartość',
+            'customer', 'client', 'sir', 'madam', 'kliencie', 'klientko', 'państwu', 'państwa',
+            'sender', 'recipient', 'beneficiary', 'payer', 'payee', 'amount', 'reference',
+            'date', 'expected', 'sent', 'tomorrow', 'jutro', 'here', 'everyone', 'drogi', 'droga'
         )
     }
 
@@ -367,6 +370,28 @@ function Invoke-PersonRedaction {
         [void]$fullPhrases.Add($m.Groups[1].Value.Trim())
     }
 
+    # Powitania w treści (np. "Hi Alice,", "Dear John Smith,", "Cześć Marek,")
+    $salutationNameRegex = [regex]::new(
+        '(?m)^[ \t]*(?i:Hi|Hello|Dear|Cześć|Hej|Witaj|Dzień\s+dobry|Drogi|Droga)[ \t]+([\p{Lu}][\p{L}\p{N}-]{1,30}(?:[ \t]+[\p{Lu}][\p{L}\p{N}-]{1,30}){0,2})[ \t]*[,!:]?[ \t]*$'
+    )
+    foreach ($m in $salutationNameRegex.Matches($Text)) {
+        $salCand = $m.Groups[1].Value.Trim()
+        if ($salCand.Length -ge 3 -and -not $stopSet.Contains($salCand)) {
+            [void]$fullPhrases.Add($salCand)
+        }
+    }
+
+    # Etykiety w tabelach/formularzach z wartością w kolejnej linii (np. "Sender\nTomasz", "Recipient\nAcme User")
+    $multilinePersonLabelRegex = [regex]::new(
+        '(?im)^[ \t]*(?:Sender|Recipient|Beneficiary|Payer|Payee|Nadawca|Odbiorca|Beneficjent|Płatnik|Cardholder|Account\s+Holder|Full\s+Name|Imię\s+i\s+nazwisko)\s*:?[ \t]*\r?\n[ \t]*([^\r\n<>@]{2,50}?)[ \t]*$'
+    )
+    foreach ($m in $multilinePersonLabelRegex.Matches($Text)) {
+        $valLine = $m.Groups[1].Value.Trim(' ', '"', "'", "`t")
+        if ($valLine.Length -ge 2 -and $valLine -notmatch '[.?!/:\\]' -and $valLine -notmatch '^\d+$' -and -not $stopSet.Contains($valLine)) {
+            [void]$fullPhrases.Add($valLine)
+        }
+    }
+
     $lines = $Text -split "`n"
     $sameLineGreetingRegex = [regex]::new(
         '(?i)^\s*(?:Pozdrawiam(?:\s+serdecznie|\s+gorąco)?|Z\s+poważaniem|Z\s+wyrazami\s+szacunku|Z\s+ukłonami|Łączę\s+pozdrowienia|Miłego\s+dnia|Best\s+regards|Kind\s+regards|Warm\s+regards|Regards|Sincerely|Thanks|Thank\s+you|Dzięki|Dziękuję)\s*[,!.\-:]+\s*([\p{Lu}][\p{L}]{1,30}(?:[\s-]+[\p{Lu}][\p{L}]{1,30}){0,3})\s*$'
@@ -531,7 +556,7 @@ function Invoke-TechnicalSecretsRedaction {
         return '[JWT_TOKEN]'
     })
 
-    # 3. Cloud / Git / Chat API tokens
+    # 3. Cloud / Git / Chat / Payment API tokens
     $awsRegex = [regex]::new('\b(?:AKIA|ASIA)[0-9A-Z]{16}\b')
     $result = $awsRegex.Replace($result, {
         param($m)
@@ -554,6 +579,62 @@ function Invoke-TechnicalSecretsRedaction {
         $Context.Stats.Secrets++
         $Context.Stats.CriticalSecrets++
         return '[SLACK_TOKEN]'
+    })
+
+    $stripeRegex = [regex]::new('\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b')
+    $result = $stripeRegex.Replace($result, {
+        param($m)
+        $Context.Stats.Secrets++
+        $Context.Stats.CriticalSecrets++
+        return '[STRIPE_KEY]'
+    })
+
+    $googleApiRegex = [regex]::new('\bAIza[0-9A-Za-z_-]{33,45}\b')
+    $result = $googleApiRegex.Replace($result, {
+        param($m)
+        $Context.Stats.Secrets++
+        $Context.Stats.CriticalSecrets++
+        return '[GOOGLE_API_KEY]'
+    })
+
+    $sendgridRegex = [regex]::new('\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b')
+    $result = $sendgridRegex.Replace($result, {
+        param($m)
+        $Context.Stats.Secrets++
+        $Context.Stats.CriticalSecrets++
+        return '[SENDGRID_KEY]'
+    })
+
+    $botTokenRegex = [regex]::new('\b\d{8,10}:[A-Za-z0-9_-]{35}\b')
+    $result = $botTokenRegex.Replace($result, {
+        param($m)
+        $Context.Stats.Secrets++
+        $Context.Stats.CriticalSecrets++
+        return '[BOT_TOKEN]'
+    })
+
+    # Payment Card Numbers (PCI-DSS, Luhn-validated)
+    $cardRegex = [regex]::new('(?<![\d-])(?:\d[ -]?){13,18}\d(?![\d-])')
+    $result = $cardRegex.Replace($result, {
+        param($m)
+        $digits = $m.Value -replace '\D', ''
+        if ($digits.Length -lt 13 -or $digits.Length -gt 19) { return $m.Value }
+        $sum = 0; $alt = $false
+        for ($ci = $digits.Length - 1; $ci -ge 0; $ci--) {
+            $n = [int]::Parse($digits[$ci].ToString())
+            if ($alt) {
+                $n *= 2
+                if ($n -gt 9) { $n -= 9 }
+            }
+            $sum += $n
+            $alt = -not $alt
+        }
+        if (($sum % 10) -eq 0) {
+            $Context.Stats.Ids++
+            $Context.Stats.CriticalSecrets++
+            return '[CARD_NUMBER]'
+        }
+        return $m.Value
     })
 
     # 4. Authorization: Bearer / Basic headers
@@ -711,6 +792,41 @@ function Invoke-SocDefang {
     }
 }
 
+function Register-CompanyAliases {
+    param(
+        [Parameter(Mandatory = $true)][string]$RawCompany,
+        [Parameter(Mandatory = $true)][hashtable]$Context
+    )
+
+    $genericWords = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $list = @(
+        'bank', 'payments', 'payment', 'digital', 'assets', 'asset', 'europe', 'group', 'studio', 'agencja',
+        'brand', 'tech', 'technologies', 'technology', 'solutions', 'services', 'service', 'software', 'systems',
+        'system', 'media', 'consulting', 'marketing', 'capital', 'partners', 'holdings', 'holding', 'trading',
+        'insurance', 'financial', 'finance', 'investment', 'investments', 'crypto', 'poland', 'polska', 'international',
+        'limited', 'company', 'corp', 'corporation', 'enterprise', 'enterprises', 'management', 'network',
+        'cloud', 'data', 'design', 'creative', 'club', 'team', 'center', 'centre', 'office', 'home', 'deco',
+        'showroom', 'private', 'public', 'electronic', 'money', 'global', 'general', 'national', 'regional',
+        'central', 'united', 'kingdom', 'cyprus', 'spółka', 'spolka', 'firma', 'zakład', 'przedsiębiorstwo',
+        'biuro', 'kancelaria', 'stowarzyszenie', 'fundacja', 'spółdzielnia', 'new', 'nowa', 'nowy', 'scena',
+        'reklamowa', 'reklama', 'lekkie', 'budowa', 'budowlane', 'usługi', 'handel', 'hurtownia', 'sklep',
+        'serwis', 'krawiectwo', 'beta', 'alpha', 'alfa', 'demo', 'test', 'example', 'sample', 'client', 'klient'
+    )
+    foreach ($g in $list) { [void]$genericWords.Add($g) }
+    foreach ($cw in $Context.Config.CommonWordStopList) { [void]$genericWords.Add($cw) }
+
+    # Usuń końcową formę prawną z nazwy przed ekstrakcją rdzenia
+    $core = $RawCompany -replace '(?i)\b(?:Sp\.?\s*z\s*o\.?\s*o\.?(?:\s+Sp\.?\s*[kjc]\.?)?|Spółka\s+z\s+o\.?\s*o\.?(?:\s+Sp\.?\s*[kjc]\.?)?|S\.?\s*A\.?|Sp\.?\s*k\.?|Sp\.?\s*j\.?|S\.?\s*C\.?|P\.?\s*S\.?\s*A\.?|GmbH|Ltd\.?|LLC|Inc\.?|Corp\.?)\s*$', ''
+    $core = $core.Trim(' ', '"', "'", '„', '”', '.', ',', '-', ':')
+
+    foreach ($tok in ($core -split '\s+')) {
+        $clean = $tok.Trim(' ', '"', "'", '„', '”', '.', ',', '-', ':', '(', ')')
+        if ($clean.Length -ge 4 -and $clean -cmatch '^[A-ZŁŚŻŹĆŃÓ][\p{L}\p{N}-]+$' -and -not $genericWords.Contains($clean)) {
+            [void]$Context.CompanyAliases.Add($clean)
+        }
+    }
+}
+
 function Invoke-ClipShieldTransform {
     [CmdletBinding()]
     param(
@@ -729,6 +845,7 @@ function Invoke-ClipShieldTransform {
         KnownNames        = $KnownNames
         HostMap           = @{}
         DomainMap         = @{}
+        CompanyAliases    = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
         PlDomainCount     = 0
         GlobalDomainCount = 0
         Stats             = @{
@@ -988,20 +1105,79 @@ function Invoke-ClipShieldTransform {
         return "$($m.Groups[1].Value)[NATIONAL_ID]"
     })
 
-    # Bank Account Numbers (26-digit NRB / IBAN)
-    $bankAccountRegex = [regex]::new('(?<![\dA-Z])(?:[A-Z]{2}\s?)?\d{2}(?:\s?\d{4}){6}(?!\d)')
+    # Bank Account Numbers (26-digit PL NRB + International IBAN)
+    $bankAccountRegex = [regex]::new('(?<![\dA-Z])(?:PL\s?)?\d{2}(?:\s?\d{4}){6}(?!\d)')
     $result = $bankAccountRegex.Replace($result, {
         param($m)
         $context.Stats.Ids++
         return '[BANK_ACCOUNT]'
     })
 
-    # Invoice / Proforma numbers and long numeric tracking/document IDs (14-26 digits)
-    $docNumRegex = [regex]::new('(?i)(\b(?:Proforma|Faktura|FV|Invoice)\s+(?:nr\.?|no\.?|#)?\s*)[A-Z0-9]+(?:/[A-Z0-9]+){1,4}\b')
+    $ibanRegex = [regex]::new('(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){3,7}(?:[ -]?[A-Z0-9]{1,4})?(?![A-Z0-9])')
+    $result = $ibanRegex.Replace($result, {
+        param($m)
+        $compact = $m.Value -replace '[\s-]', ''
+        if ($compact.Length -lt 15 -or $compact.Length -gt 34) { return $m.Value }
+        $digitsCount = ([regex]::Matches($compact.Substring(2), '\d')).Count
+        if ($digitsCount -lt [Math]::Floor(($compact.Length - 2) * 0.55)) { return $m.Value }
+        $context.Stats.Ids++
+        return '[BANK_ACCOUNT]'
+    })
+
+    # Invoice / Proforma / Reference numbers (inline, multiline table labels, and slash doc patterns)
+    $docNumRegex = [regex]::new('(?i)(\b(?:Proforma|Faktura|FV|Invoice|Reference|Ref\.?|Transaction\s+ID|Transfer\s+ID|Payment\s+ID)\s*(?:nr\.?|no\.?|#|:)?(?:\s+|\s*\r?\n\s*))[A-Z0-9]+(?:[/-][A-Z0-9]+){1,4}\b')
     $result = $docNumRegex.Replace($result, {
         param($m)
         $context.Stats.Ids++
         return "$($m.Groups[1].Value)[DOC_NUMBER]"
+    })
+
+    $slashDocRegex = [regex]::new('\b\d{4,10}/[A-Za-z]{2,8}/(?:19|20)\d{2}\b')
+    $result = $slashDocRegex.Replace($result, {
+        param($m)
+        $context.Stats.Ids++
+        return '[DOC_NUMBER]'
+    })
+
+    # Currency Amounts (PLN295.20, 295,20 zł, EUR 100.00, $199.99, £50.00, €50)
+    $amountRegex = [regex]::new(
+        '(?:' +
+        '(?i:\b(?:PLN|EUR|USD|GBP|CHF|CZK|SEK|NOK|DKK|CAD|AUD)\s?\d{1,3}(?:[ ,.\xA0]\d{3})*(?:[.,]\d{2})?\b)' +
+        '|(?:\b\d{1,3}(?:[ ,\xA0]\d{3})*(?:[.,]\d{2})?\s?(?i:zł|PLN|EUR|USD|GBP|CHF)\b)' +
+        '|(?:[€£]\s?\d+(?:[.,]\d{1,2})?\b)' +
+        '|(?:\$\s?\d{1,3}(?:,\d{3})*\.\d{2}\b)' +
+        ')'
+    )
+    $result = $amountRegex.Replace($result, {
+        param($m)
+        $context.Stats.Ids++
+        return '[AMOUNT]'
+    })
+
+    # ID Documents & Dates of Birth in explicit context
+    $idDocRegex = [regex]::new('(?i)(\b(?:dow[oó]d(?:\s+osobisty)?|seria\s+i\s+numer|ID\s*Card|Passport|Paszport)\s*[:#\-]?\s*)[A-Z]{2,3}\s?\d{5,7}\b')
+    $result = $idDocRegex.Replace($result, {
+        param($m)
+        $context.Stats.Ids++
+        return "$($m.Groups[1].Value)[ID_DOCUMENT]"
+    })
+
+    $dobRegex = [regex]::new('(?i)(\b(?:data\s+urodzenia|date\s+of\s+birth|DOB|ur\.)\s*[:\-]?\s*)(?:\d{2,4}[-./]\d{1,2}[-./]\d{2,4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4})\b')
+    $result = $dobRegex.Replace($result, {
+        param($m)
+        $context.Stats.Ids++
+        return "$($m.Groups[1].Value)[DATE_OF_BIRTH]"
+    })
+
+    # General Regulatory / Company Registration / License / Reference IDs (No. 11223344, FRN: 556677, no. HE998877, License No. 099/2099)
+    $regRefRegex = [regex]::new(
+        '(?i)(\b(?:Company\s+No\.?|Reg\.?\s*No\.?|License\s+No\.?|Licence\s+No\.?|Firm\s+Reference|FRN|EORI|LEI|BIC|SWIFT|Sort\s+Code|Reference(?:\s+No\.?)?|Ref\.?|No\.?|Nr\.?)\s*[:#]?\s*)(?=[A-Z0-9/-]*\d[A-Z0-9/-]*\d)(?:[A-Z]{1,4}[-/\s]?)?(?:[A-Z0-9]{2,24}(?:[-/][A-Z0-9]{2,12})+|(?<![A-Z0-9])[A-Z0-9]{4,24})\b'
+    )
+    $result = $regRefRegex.Replace($result, {
+        param($m)
+        if ($m.Value -match '\[[A-Z0-9_]+\]') { return $m.Value }
+        $context.Stats.Ids++
+        return "$($m.Groups[1].Value)[REG_OR_REF_ID]"
     })
 
     $trackingRegex = [regex]::new('(?<![\d.])\d{14,26}(?![\d.])')
@@ -1067,22 +1243,23 @@ function Invoke-ClipShieldTransform {
         })
     }
 
-    # Companies & Addresses (line-level + inline legal names, associations, and street addresses)
+    # Companies & Addresses (line-level + inline legal names, associations, footer brand lines, aliases, and international/PL addresses)
     $companyLegalRegex = [regex]::new(
-        '(?im)^[ \t]*([^\r\n:]{2,80}?\b(?:Sp\.?\s*z\s*o\.?\s*o\.?(?:\s*Sp\.?\s*k\.?)?|Spółka\s+z\s+o\.?\s*o\.?|S\.?\s*A\.?|Sp\.?\s*k\.?|Sp\.?\s*j\.?|S\.?\s*C\.?|Spółka\s+(?:Cywilna|Akcyjna|Jawna|Komandytowa)|P\.?\s*S\.?\s*A\.?|GmbH|Ltd\.?|LLC|Inc\.?|Corp\.?))(?=[ \t]*(?:[,;|]|$))'
+        '(?im)^[ \t]*([^\r\n:]{2,80}?\b(?:Sp\.?\s*z\s*o\.?\s*o\.?(?:\s*Sp\.?\s*[kjc]\.?)?|Spółka\s+z\s+o\.?\s*o\.?|S\.?\s*A\.?|Sp\.?\s*k\.?|Sp\.?\s*j\.?|S\.?\s*C\.?|Spółka\s+(?:Cywilna|Akcyjna|Jawna|Komandytowa)|P\.?\s*S\.?\s*A\.?|GmbH|Ltd\.?|Limited|LLC|Inc\.?|Corp\.?|UAB))(?=[ \t]*(?:[,;|(]|$))'
     )
     $result = $companyLegalRegex.Replace($result, {
         param($m)
+        Register-CompanyAliases -RawCompany $m.Groups[1].Value -Context $context
         $context.Stats.Companies++
         return '[COMPANY]'
     })
 
     $leadStopWords = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($lw in @('w', 'z', 'do', 'dla', 'od', 'przez', 'na', 'o', 'u', 'i', 'oraz', 'jako', 'firmy', 'spółki', 'klienta', 'abonenta', 'należącego', 'to', 'by', 'from', 'for', 'of', 'the', 'and')) {
+    foreach ($lw in @('w', 'z', 'do', 'dla', 'od', 'przez', 'na', 'o', 'u', 'i', 'oraz', 'jako', 'firmy', 'spółki', 'klienta', 'abonenta', 'należącego', 'to', 'by', 'from', 'for', 'of', 'the', 'and', 'either', 'between', 'with')) {
         [void]$leadStopWords.Add($lw)
     }
     $companyInlineRegex = [regex]::new(
-        '(?m)((?:["„]?[\p{Lu}][\p{L}\p{N}&.,"\-]{1,30}(?:\s+(?:["„]?[\p{Lu}][\p{L}0-9&.,"\-]{1,30})){0,4})\s+(?i:\b(?:Sp\.?\s*z\s*o\.?\s*o\.?(?:\s+Sp\.?\s*[kjc]\.?)?|Spółka\s+z\s+o\.?\s*o\.?(?:\s+Sp\.?\s*[kjc]\.?)?|S\.?\s*A\.?|Sp\.?\s*k\.?|Sp\.?\s*j\.?|S\.?\s*C\.?|P\.?\s*S\.?\s*A\.?|GmbH|Ltd\.?|LLC|Inc\.?|Corp\.?)))(?![\p{L}\p{N}_])'
+        '(?m)((?:["„]?[\p{Lu}][\p{L}\p{N}&.,"\-]{1,30}(?:\s+(?:["„]?[\p{Lu}][\p{L}0-9&.,"\-]{1,30})){0,5})\s+(?i:\b(?:Sp\.?\s*z\s*o\.?\s*o\.?(?:\s+Sp\.?\s*[kjc]\.?)?|Spółka\s+z\s+o\.?\s*o\.?(?:\s+Sp\.?\s*[kjc]\.?)?|S\.?\s*A\.?|Sp\.?\s*k\.?|Sp\.?\s*j\.?|S\.?\s*C\.?|P\.?\s*S\.?\s*A\.?|GmbH|Ltd\.?|Limited|LLC|Inc\.?|Corp\.?|UAB)))(?![\p{L}\p{N}_])'
     )
     $result = $companyInlineRegex.Replace($result, {
         param($m)
@@ -1090,14 +1267,24 @@ function Invoke-ClipShieldTransform {
         $words = $full -split '\s+'
         if ($words.Length -ge 2 -and $leadStopWords.Contains($words[0].TrimEnd('.,:'))) {
             $rest = ($words[1..($words.Length - 1)]) -join ' '
-            if ($rest -match '^(?i:Sp\.?\s*z|S\.?\s*A\.?|Sp\.?\s*[kjc]\.?|GmbH|Ltd\.?|LLC|Inc\.?|Corp\.?)') {
+            if ($rest -match '^(?i:Sp\.?\s*z|S\.?\s*A\.?|Sp\.?\s*[kjc]\.?|GmbH|Ltd\.?|Limited|LLC|Inc\.?|Corp\.?|UAB)') {
                 return $full
             }
+            Register-CompanyAliases -RawCompany $rest -Context $context
             $context.Stats.Companies++
             return "$($words[0]) [COMPANY]"
         }
+        Register-CompanyAliases -RawCompany $full -Context $context
         $context.Stats.Companies++
         return '[COMPANY]'
+    })
+
+    # Capture parenthesized acronyms immediately following [COMPANY], e.g. "[COMPANY] (PDAE)"
+    $acronymAfterCompanyRegex = [regex]::new('\[COMPANY\]\s*\(([A-Z]{2,12})\)')
+    $result = $acronymAfterCompanyRegex.Replace($result, {
+        param($m)
+        [void]$context.CompanyAliases.Add($m.Groups[1].Value)
+        return '[COMPANY] ([COMPANY])'
     })
 
     $associationRegex = [regex]::new(
@@ -1146,6 +1333,59 @@ function Invoke-ClipShieldTransform {
         return "[COMPANY] $($m.Groups[2].Value)"
     })
 
+    # International & Polish Address Rules
+    # 1) Contextual address labels & phrases ("Registered address: ...", "with registered address ...", "located at ...")
+    $addrContextLabelRegex = [regex]::new(
+        '(?im)^([ \t]*(?:Registered\s+address|Billing\s+address|Shipping\s+address|Mailing\s+address|Office\s+address|Address|Adres(?:\s+korespondencyjny|\s+zamieszkania|\s+siedziby)?)\s*:\s*)([^\r\n.]{6,140})'
+    )
+    $result = $addrContextLabelRegex.Replace($result, {
+        param($m)
+        if ($m.Groups[2].Value.Trim() -eq '[ADDRESS]') { return $m.Value }
+        $context.Stats.Addresses++
+        return "$($m.Groups[1].Value)[ADDRESS]"
+    })
+
+    $addrContextPhraseRegex = [regex]::new(
+        '(?i)(\bwith\s+(?:registered\s+)?address(?:\s+at)?\s+|\blocated\s+at\s+|\bsiedzibą\s+(?:pod\s+adresem|w)\s+)([^.;\r\n]{8,130})'
+    )
+    $result = $addrContextPhraseRegex.Replace($result, {
+        param($m)
+        if ($m.Groups[2].Value.Trim() -eq '[ADDRESS]') { return $m.Value }
+        $context.Stats.Addresses++
+        return "$($m.Groups[1].Value)[ADDRESS]"
+    })
+
+    # 2) UK postcode address (e.g. "30 Demo Colonnade, London W1A 1AA, United Kingdom")
+    $ukAddrRegex = [regex]::new(
+        '(?-i:\b(?:\d{1,5}[A-Z]?\s+)?[A-Z][a-zA-Z\s.\-]{2,40},\s*[A-Z][a-zA-Z\s.\-]{2,30}\s+[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}(?:,\s*(?:United Kingdom|UK|England|Scotland|Wales))?)'
+    )
+    $result = $ukAddrRegex.Replace($result, {
+        param($m)
+        $context.Stats.Addresses++
+        return '[ADDRESS]'
+    })
+
+    # 3) US ZIP address (e.g. "123 Main St, New York, NY 10001, USA")
+    $usAddrRegex = [regex]::new(
+        '(?-i:\b\d{1,5}\s+[A-Z][a-zA-Z0-9\s.,\-]{3,45},\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?(?:,\s*(?:USA|United States))?)'
+    )
+    $result = $usAddrRegex.Replace($result, {
+        param($m)
+        $context.Stats.Addresses++
+        return '[ADDRESS]'
+    })
+
+    # 4) English street addresses (e.g. "10 Baker Street, London")
+    $enStreetRegex = [regex]::new(
+        '(?-i:\b\d{1,5}[A-Z]?\s+(?:[A-Z][a-zA-Z''\-]+\s+){1,4}(?:Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Colonnade|Square|Sq|Place|Way|Court|Terrace)\b(?:,\s*[A-Z0-9a-z\s.\-]{2,40}){0,3})'
+    )
+    $result = $enStreetRegex.Replace($result, {
+        param($m)
+        $context.Stats.Addresses++
+        return '[ADDRESS]'
+    })
+
+    # 5) Polish street addresses & postal codes
     $addressLineRegex = [regex]::new(
         '(?im)^[ \t]*(?:(?:ul\.|ulica|al\.|aleja|os\.|osiedle|pl\.|plac)\s+[^\r\n]{3,80}|[^\r\n]{0,50}\b\d{2}-\d{3}\s+[\p{Lu}][\p{L}-]{2,40})[ \t]*$'
     )
@@ -1163,6 +1403,31 @@ function Invoke-ClipShieldTransform {
         $context.Stats.Addresses++
         return '[ADDRESS]'
     })
+
+    # Propagate unique company aliases & acronyms across the rest of the document (protecting placeholders, URLs & emails)
+    if ($context.CompanyAliases.Count -gt 0) {
+        $aliasProtected = New-Object System.Collections.Generic.List[string]
+        $aliasProtectPattern = [regex]::new(
+            '(?i)(?:\[[A-Z0-9_ ]+\]|https?://[^\s<>"{}|\\^\[\]`]+|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})'
+        )
+        $result = $aliasProtectPattern.Replace($result, {
+            param($m)
+            $idx = $aliasProtected.Count
+            $aliasProtected.Add($m.Value)
+            return "<<<CPROT_$idx>>>"
+        })
+
+        foreach ($alias in ($context.CompanyAliases | Sort-Object { $_.Length } -Descending)) {
+            $escAlias = [regex]::Escape($alias)
+            $aliasPat = "(?-i:(?<![\p{L}\p{N}_])$escAlias(?![\p{L}\p{N}_]))"
+            $result = [regex]::Replace($result, $aliasPat, '[COMPANY]')
+        }
+
+        $result = [regex]::Replace($result, '<<<CPROT_(\d+)>>>', {
+            param($m)
+            return $aliasProtected[[int]$m.Groups[1].Value]
+        })
+    }
 
     $footerLines = $result -split "`n"
     for ($ai = 0; $ai -lt $footerLines.Length - 1; $ai++) {

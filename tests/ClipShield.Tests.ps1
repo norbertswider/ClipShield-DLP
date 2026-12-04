@@ -222,6 +222,52 @@ Assert-NotContains 'AlwaysRedactTerms person removed' $r9.Text 'SecretAgentName'
 Assert-NotContains 'AlwaysRedactTerms project removed' $r9.Text 'InternalProjectX'
 Assert-Contains    'AlwaysRedactTerms replaced' $r9.Text '[REDACTED]'
 
+# 10. Financial transfer emails, international addresses, regulatory IDs, PCI cards, API keys & company propagation
+$fakeStripe = 'sk_live_' + '1234567890abcdef' + 'ghijklmnop'
+$fakeGapi   = 'AIza' + 'SyDummyTestKey1234567890123456789012345'
+$r10 = Invoke-ClipShieldTransform -Config $cfg -Text @"
+Marek has sent you a transfer
+Hi DemoRecipient,
+Marek sent you PLN295.20 via a bank transfer from PayFlow.
+Sender
+Marek
+Recipient
+DemoRecipient
+Reference
+777111/pro/2099
+Amount
+PLN295.20
+IBAN: LT12 3250 0123 4567 8901
+Card: 4242 4242 4242 4242 | DOB: 1991-05-14 | Passport: AB1234567
+STRIPE=$fakeStripe | GAPI=$fakeGapi
+No action is required under Electronic Money Regulations 2011.
+- Team PayFlow
+Services provided by PayFlow Ltd (No. 11223344, FRN: 556677) and PayFlow Digital Assets Europe Ltd (PDAE) (no. HE998877) with registered address Demo Plaza, 99, Test Office, 1000, Limassol, Cyprus. PDAE holds License No. 099/2099.
+Registered address: 30 Demo Colonnade, London W1A 1AA, United Kingdom.
+Office is at 10 Baker Street, London NW1 6XE, United Kingdom.
+"@
+Assert-NotContains 'Transfer sender Marek removed' $r10.Text 'Marek'
+Assert-NotContains 'Salutation/Recipient DemoRecipient removed' $r10.Text 'DemoRecipient'
+Assert-Contains    'Currency PLN295.20 masked' $r10.Text '[AMOUNT]'
+Assert-Contains    'Multiline Reference doc masked' $r10.Text '[DOC_NUMBER]'
+Assert-Contains    'International IBAN masked' $r10.Text '[BANK_ACCOUNT]'
+Assert-Contains    'Luhn credit card masked' $r10.Text '[CARD_NUMBER]'
+Assert-Contains    'DOB masked' $r10.Text 'DOB: [DATE_OF_BIRTH]'
+Assert-Contains    'Passport masked' $r10.Text 'Passport: [ID_DOCUMENT]'
+Assert-Contains    'Stripe key masked' $r10.Text '[STRIPE_KEY]'
+Assert-Contains    'Google API key masked' $r10.Text '[GOOGLE_API_KEY]'
+Assert-Contains    'Regulations 2011 NOT broken' $r10.Text 'Regulations 2011'
+Assert-Contains    'No action NOT broken' $r10.Text 'No action'
+Assert-NotContains 'Company PayFlow propagated everywhere' $r10.Text 'PayFlow'
+Assert-NotContains 'Company acronym PDAE propagated' $r10.Text 'PDAE'
+Assert-NotContains 'UK company No. masked' $r10.Text '11223344'
+Assert-NotContains 'FRN masked' $r10.Text '556677'
+Assert-NotContains 'Cyprus reg no masked' $r10.Text 'HE998877'
+Assert-NotContains 'License No masked' $r10.Text '099/2099'
+Assert-NotContains 'Cyprus registered address removed' $r10.Text 'Demo Plaza'
+Assert-NotContains 'UK registered address removed' $r10.Text 'Demo Colonnade'
+Assert-NotContains 'UK street address removed' $r10.Text 'Baker Street'
+
 Write-Host ""
 Write-Host "ClipShield-DLP Tests: PASSED = $($script:Passed), FAILED = $($script:Failed)" -ForegroundColor $(if ($script:Failed -eq 0) { 'Green' } else { 'Red' })
 if ($script:Failed -gt 0) { exit 1 }
