@@ -1,0 +1,37 @@
+{
+  "NumberMultiple": true,
+  "IncludeInternalNotes": true,
+  "FilterSystemNoise": true,
+  "EnableEntropyCheck": true,
+  "FreeEmailMode": "keep_domain",
+  "ClipboardWipeSeconds": 60,
+  "CustomHostSuffixes": [
+    "cloud-host.example",
+    "hosting-node.example"
+  ],
+  "AlwaysRedactTerms": [],
+  "HostWhitelist": [
+    "panel.cloud-host.example",
+    "mail.cloud-host.example",
+    "status.cloud-host.example"
+  ],
+  "EmailWhitelist": [
+    "support@example.com",
+    "security@example.com"
+  ],
+  "DomainWhitelist": [
+    "google.com",
+    "gmail.com",
+    "outlook.com",
+    "microsoft.com",
+    "office365.com",
+    "cloudflare.com",
+    "wordpress.org",
+    "php.net",
+    "letsencrypt.org",
+    "github.com",
+    "w3.org",
+    "ietf.org",
+    "iana.org"
+  ]
+}

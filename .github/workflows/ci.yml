@@ -1,0 +1,33 @@
+name: ClipShield-DLP CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate PowerShell AST syntax
+        shell: powershell
+        run: |
+          $files = @('src\ClipShield.Engine.psm1', 'src\ClipShield.ps1', 'tests\ClipShield.Tests.ps1')
+          foreach ($f in $files) {
+            $tokens = $null; $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              exit 1
+            }
+            Write-Host "AST OK: $f"
+          }
+
+      - name: Run unit tests
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\ClipShield.Tests.ps1

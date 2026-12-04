@@ -1,0 +1,9 @@
+# Private local configuration (never commit company/personal whitelists)
+config.json
+
+# Logs and temp artifacts
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
